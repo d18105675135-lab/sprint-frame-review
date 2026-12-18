@@ -61,7 +61,7 @@ sprint-frame-review/
 ├── supabase/
 │   └── schema.sql            # 建表 + 索引 + 授权 + RLS 策略（幂等，可重复执行）
 └── src/
-    ├── index.html            # 原 preview.html + 10 处最小补丁（约 643 KB，含 840 帧测量数据与内联主脚本）
+    ├── index.html            # 原 preview.html + 11 处最小补丁（约 640 KB，含 840 帧测量数据与内联主脚本）
     ├── photos.js             # 7 张事件帧图片的映射 window.__PHOTOS__（由原 #pictures 数据块导出）
     ├── cloud.js              # 云端批注逻辑（Supabase 读写、本帧列表、错误降级）
     ├── favicon.svg           # 站点图标
@@ -194,7 +194,7 @@ window.__APP_CONFIG__ = {
 
 其余文件（`src/cloud.js`、`scripts/build.mjs`、`scripts/serve.mjs`、`scripts/patch_preview.py`、`supabase/schema.sql`）的完整内容见仓库对应路径；`schema.sql` 全文也贴在 §3.2。
 
-### 2.2 对原 `preview.html` 的 10 处补丁（保留原功能）
+### 2.2 对原 `preview.html` 的 11 处补丁（保留原功能）
 
 原始页面的逐帧步进、播放/暂停/倍速、全屏、键盘快捷键、事件定位、骨骼/胫骨角/参考线/触离地/弹力绳开关、GCT 指标、关键帧报告、打印/存 PDF、选择本地原片、六张事件图回退——全部保留。新增的只有右侧「云端批注」区块与其最小挂钩：
 
@@ -210,7 +210,10 @@ window.__APP_CONFIG__ = {
 | 7 | `onloadedmetadata` / `v.src` | 尺寸校验同时接受 3840×2160（原片）与 1920×1080（代理片）；`v.src` 优先读 `__APP_CONFIG__.videoUrl` | 代理视频可播放，原片仍可本地载入 |
 | 8 | `</script></body></html>` | 追加 `<script src="./cloud.js"></script>` | 加载云端批注逻辑 |
 | 9 | 主脚本内 `photos=JSON.parse($('pictures').textContent)` | 改为 `photos=window.__PHOTOS__\|\|{}` | 事件帧图片改由 `photos.js` 提供 URL |
+| 10 | `seek()` 时间计算 / `byTime()` 之前 | 抽出 `targetTime(i)`；新增 `progress` 监听：`if(!ready\|\|v.seeking)return; const want=targetTime(current); if(Math.abs(v.currentTime-want)>.05)v.currentTime=want` | Cloudflare Pages 对静态文件的 Range 支持不稳定（实测 `pages.dev` 返回 `200` 全量内容、无 `Accept-Ranges`）。视频未缓冲完时浏览器会把 `currentTime` 钳制在 0，`progress` 兜底在数据可寻址后自动跳到当前帧 |
 
+> **关于 Range 与逐帧 seek**：本地 `scripts/serve.mjs` 完整支持 `206 Partial Content`，本地逐帧定位即时生效；Cloudflare Pages 上静态资源的 Range 行为取决于边缘缓存状态（官方文档标注仍在推进中），实测当前返回 `200` + 完整文件。由于代理视频只有 4.69 MiB，正常网络下 1–2 秒即可完全缓冲，补丁 #10 会在缓冲完成后自动定位到当前帧（`currentTime = targetTime(391) ≈ 3.261 s`），之后逐帧切换与本地一致。若需在极慢网络下也立即 seek，可在 Pages 前加一层 Cloudflare Worker 代理 `/media/*` 并手动切分 Range，或把视频放到 R2 公共桶（两者仍在免费额度内，但会超出本文档的最小方案）。
+>
 > 补丁脚本 `scripts/patch_preview.py` 对每一处都做「原文必须恰好出现 1 次」的断言，对原始 `preview.html` 运行后与仓库内 `src/index.html` **逐字节一致**，并同时导出 `photos.js` 与 `media/frame_*.jpg`，可复现、可审计：
 > `python3 scripts/patch_preview.py <原始 preview.html 路径> src/index.html`
 
@@ -494,6 +497,7 @@ curl -sS -X PATCH "https://<your-project-ref>.supabase.co/rest/v1/sprint_frame_n
 | 保存时报 `row-level security policy` / `permission denied` | `schema.sql` 的 `revoke/grant` 与策略未完整执行；整段重跑一次即可（幂等）。 |
 | 构建日志出现 `[build] 拒绝构建：检测到 service_role / secret key` | 误填了 `service_role` / `sb_secret_…`。换成 Publishable key 或 anon key。 |
 | 构建失败：`视频 … 超过 Cloudflare Pages 单文件 25 MiB 上限` | 替换了更大的视频文件。重新按 §2.3 生成 < 25 MiB 的代理视频。 |
+| 线上视频停在第一帧、点逐帧后画面不跳 | Cloudflare Pages 以 200 返回整段视频，缓冲完成前浏览器无法 seek 到未缓冲位置。等待 1–2 秒缓冲完成，补丁 #10 会自动跳到目标帧；刷新页面可重试。本地服务器支持 206，不会出现此现象。 |
 | 页面能打开但视频黑屏/报「原片未载入」 | `dist/media/source-1080p.mp4` 未进入构建产物（确认在 `src/media/` 下且未被 `.gitignore` 忽略）；或本地服务器不支持 Range（用 `npm run serve`）。 |
 | 4K 原片点「选择原片」无法播放 | 浏览器不支持 HEVC 10-bit：改用 Safari，或继续使用 1080p 代理片。 |
 | 视频画幅校验失败提示 | 上传的视频不是 3840×2160 或 1920×1080，或时长偏离 7.000 s 超过 0.02 s。 |
@@ -510,7 +514,7 @@ curl -sS -X PATCH "https://<your-project-ref>.supabase.co/rest/v1/sprint_frame_n
 2. **匿名写入滥用**：当前任何访客都可新增批注（无登录、无验证码）。公开运营前建议二选一：① Cloudflare Turnstile + Pages Function 代理写入；② Supabase Edge Function 里做频率限制（如按 IP 每 10 秒 1 条）并吊销前端直接 INSERT 权限。当前表约束已把单条限制在 280 字、帧号 0–839，且不可改/删。
 3. **XSS**：批注以 `textContent` 渲染，不解析 HTML；CSP 禁止外域脚本与对象嵌入。
 4. **CSP 取舍**：原页面主脚本为内联 `<script>`，故 `script-src` 含 `'unsafe-inline'`；如需更严格可改为对主脚本计算 SHA-256 哈希列入 `script-src`（代价是每次改主脚本都要更新 `_headers`）。
-5. **视频**：线上托管的是 1080p/120fps 代理（4.69 MiB）；4K 原片 93.6 MB 不随仓库分发，访客可在本地通过「选择原片」载入。代理片第 0 帧为第 1 帧克隆，用于对齐分析帧号。
+5. **视频**：线上托管的是 1080p/120fps 代理（4.69 MiB）；4K 原片 93.6 MB 不随仓库分发，访客可在本地通过「选择原片」载入。代理片第 0 帧为第 1 帧克隆，用于对齐分析帧号。Cloudflare Pages 的 Range 支持不稳定，逐帧 seek 依赖整段缓冲完成后的 `progress` 兜底（见 §2.2 说明）。
 6. **免费额度**：Pages 每月 500 次构建——把实验放到分支走预览部署；Supabase 数据库 500 MB、出站 5 GB/月——批注表远低于上限；GitHub 单文件 < 100 MB——仓库最大文件为 `src/media/source-1080p.mp4`（4.69 MiB）。
 7. **数据清理**：匿名访客不能删批注；需要删除时在 Supabase SQL Editor 以 postgres 身份执行 `delete from public.sprint_frame_notes where id = …;`。
 
