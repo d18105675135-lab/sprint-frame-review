@@ -391,6 +391,8 @@ git push -u origin main
 
 ## 6. Cloudflare Pages 连接 GitHub 部署
 
+> 本仓库对应的 Pages 项目 `sprint-frame-review` 已按下面 1–5 步创建并完成生产部署（Production branch `main`、构建命令 `npm run build`、输出目录 `dist`、Production/Preview 环境变量均已配置）。若你是在自己的账号下从零复现，请按步骤操作；若复用本仓库，把 Project name 改成你自己的子域即可。
+
 1. 登录 https://dash.cloudflare.com → 左侧 **Workers & Pages** → **Create** → **Pages** → **Connect to Git**。
 2. 授权 Cloudflare 访问 GitHub，选择仓库 `sprint-frame-review` → **Begin setup**。
 3. 填写构建配置：
@@ -472,9 +474,20 @@ curl -sS -X PATCH "https://<your-project-ref>.supabase.co/rest/v1/sprint_frame_n
   -H "apikey: <your-publishable-or-anon-key>" -H "Content-Type: application/json" -d '{"content":"x"}' -w "\nHTTP %{http_code}\n"
 ```
 
+**2026-12-19 上线实测记录（Chrome 无头模式 + curl，针对 https://sprint-frame-review.pages.dev）**
+
+- 首页 `200`，643,561 字节；响应头含 `content-security-policy`、`x-content-type-options: nosniff`、`x-frame-options: DENY`、`referrer-policy`。
+- `config.js` 返回注入后的 `supabaseUrl` / `supabaseAnonKey` / `notesTable` / `videoUrl`（`Cache-Control: no-store`）。
+- `media/source-1080p.mp4` 返回 `200`，4,913,784 字节（4.69 MiB）；`media/frame_391.jpg`、`photos.js` 均 `200`。
+- 页面自动加载视频并以 Blob URL 播放：F391 定位 `currentTime = 3.2621`、`buffered = [0, 7]`、`seekable` 完整；连按两次「下一帧」→ F393 `3.2788`；点击事件 F426 → `3.5542`；← 键回到 F392。
+- 云端批注状态「已连接」，写入 Supabase 成功并立即回显，刷新后仍在；随后已在 SQL Editor 清理测试批注，表当前为空。
+- 关键帧报告页签渲染 2 页、6 张关键帧图；全程无控制台报错、无失败请求。
+- GitHub `main` 指向 `7fafb3f`，Cloudflare Pages 最近一次生产部署（同一 commit）状态 `success`。
+
 **浏览器验证清单**
 
 - [ ] 打开首页：标题「弹力绳抗阻起跑 · 逐帧判读」，底部显示「已载入1080p 代理视频 · 840 帧 · 全程本地播放」，视频可播放、可拖动。
+- [ ] 首次打开时状态栏短暂显示「正在加载视频…」（fetch 4.69 MiB 代理视频为 Blob），随后变为「已载入1080p 代理视频 · 840 帧 · 全程本地播放」，画面自动定位到 F391「第一步触地」。
 - [ ] 逐帧按钮、← → 键、帧号输入 391 → 画面与叠加层同步切换到「第一步触地」，时间显示 `3.258 s`，左/右胫骨角 `−67.9° / −54.5°`、躯干角 `33.7°`、GCT `258.3 ms`。
 - [ ] 5 个叠加层开关（骨骼 / 胫骨角 / 参考线 / 触离地 / 弹力绳）逐个开关有效；倍速 0.125×–1×、全屏正常。
 - [ ] 右侧「云端批注」状态「已连接」；写一条批注保存后立即出现在本帧列表；刷新页面后仍存在；切换帧后列表只显示该帧批注。
