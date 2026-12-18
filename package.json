@@ -1,0 +1,15 @@
+{
+  "name": "sprint-frame-review",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "弹力绳抗阻起跑 · 逐帧判读：GitHub + Cloudflare Pages + Supabase 免费静态站",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "dev": "node scripts/build.mjs && node scripts/serve.mjs",
+    "serve": "node scripts/serve.mjs"
+  }
+}
