@@ -6,7 +6,7 @@
 用法：
     python3 scripts/patch_preview.py <原始 preview.html 路径> src/index.html
 
-补丁共 11 处（每处都在下方 rep() 中精确断言只匹配一次，原文不符会直接报错）：
+补丁共 10 处（每处都在下方 rep() 中精确断言只匹配一次，原文不符会直接报错）：
   0. 把内嵌的 #pictures base64 图片导出为 media/frame_*.jpg + photos.js（减小 index.html、便于缓存）
   1. </style> 前追加「云端批注」样式与 favicon 链接
   2. 右侧面板 #reading 之后插入「云端批注」区块
@@ -14,11 +14,11 @@
   4. 主脚本前加载 ./config.js 与 ./vendor/supabase.js
   5. paint() 末尾派发 framechange 事件，供 cloud.js 刷新本帧批注
   6. 区分 4K 原片（legacy 时间补偿）与 1080p 代理片（均匀 120 fps 时间轴）
-  7. onloadedmetadata 同时接受 3840×2160 与 1920×1080，视频地址改读 __APP_CONFIG__.videoUrl
+  7. onloadedmetadata 同时接受 3840×2160 与 1920×1080；视频地址改读 __APP_CONFIG__.videoUrl，
+     并先 fetch 为 Blob URL 再交给 <video>（Cloudflare Pages 以 200 全量返回且无 Accept-Ranges，
+     直接播放时浏览器 seekable 恒为 [0,0]，无法逐帧 seek；Blob 在内存中可任意定位）
   8. 主脚本后加载 ./cloud.js
   9. 主脚本内 photos 改读 window.__PHOTOS__（由 photos.js 提供）
- 10. 抽出 targetTime(i) 并在 progress 事件里兜底重试 seek：Cloudflare Pages 可能以 200 全量返回视频、
-     初始 seek 被浏览器钳制到 0，待数据可寻址后自动跳到当前帧
 """
 import base64
 import json
@@ -120,10 +120,8 @@ def patch(s: str, out_dir: str) -> str:
     rep("let chromium=/Chrome\\/|Chromium\\//.test(navigator.userAgent)&&!/CriOS/.test(navigator.userAgent);",
         "let chromium=/Chrome\\/|Chromium\\//.test(navigator.userAgent)&&!/CriOS/.test(navigator.userAgent);\n"
         "let legacy=false; // 仅当 Chromium 播放 4K 原片时沿用其时间偏移补偿")
-    rep("function byTime(t){",
-        "function targetTime(i){return legacy?Math.max(0,((D.pts[i]+(D.pts[i+1]??16800))/2-D.pts[1])/2400):(D.pts[i]+(D.pts[i+1]??16800))/4800}\nfunction byTime(t){")
     rep(" const t=chromium?Math.max(0,((D.pts[i]+(D.pts[i+1]??16800))/2-D.pts[1])/2400):(D.pts[i]+(D.pts[i+1]??16800))/4800;",
-        " const t=targetTime(i);")
+        " const t=legacy?Math.max(0,((D.pts[i]+(D.pts[i+1]??16800))/2-D.pts[1])/2400):(D.pts[i]+(D.pts[i+1]??16800))/4800;")
     rep("function byTime(t){let a=0,b=840,u=Math.round(t*2400)+(chromium?D.pts[1]:0);",
         "function byTime(t){let a=0,b=840,u=Math.round(t*2400)+(legacy?D.pts[1]:0);")
 
@@ -138,7 +136,9 @@ def patch(s: str, out_dir: str) -> str:
     rep("v.onerror=()=>{ready=false;pause();$('status').textContent='原片未载入';setError('请点「选择原片」载入 source.MOV。若浏览器不支持 HEVC，请改用 Safari。');",
         "v.onerror=()=>{ready=false;pause();$('status').textContent='原片未载入';setError('请点「选择原片」载入 source.MOV（或 1080p 代理视频）。若浏览器不支持 HEVC，请改用 Safari。');")
     rep("seek(391);v.src=D.source;",
-        "seek(391);v.src=(window.__APP_CONFIG__&&window.__APP_CONFIG__.videoUrl)||D.source;")
+        "seek(391);const vsrc=(window.__APP_CONFIG__&&window.__APP_CONFIG__.videoUrl)||D.source;"
+        "if(vsrc===D.source||/^(blob:|data:)/.test(vsrc)){v.src=vsrc}"
+        "else{fetch(vsrc).then(r=>{if(!r.ok)throw new Error(r.status);return r.blob()}).then(b=>{v.src=URL.createObjectURL(b)}).catch(()=>{v.src=vsrc})}")
 
     # 8. 主脚本后加载 cloud.js
     rep("</script></body></html>", '</script>\n<script src="./cloud.js"></script>\n</body></html>')
@@ -146,10 +146,6 @@ def patch(s: str, out_dir: str) -> str:
     # 9. photos 改读 photos.js（事件图已外置为 media/frame_*.jpg）
     rep("photos=JSON.parse($('pictures').textContent)", "photos=window.__PHOTOS__||{}")
 
-    # 10. 进度事件兜底：视频数据可寻址后自动跳到当前帧
-    rep("v.onended=()=>{pause();paint(839)};",
-        "v.addEventListener('progress',()=>{if(!ready||v.seeking)return;const want=targetTime(current);if(Math.abs(v.currentTime-want)>.05)v.currentTime=want});\n"
-        "v.onended=()=>{pause();paint(839)};")
     return s
 
 

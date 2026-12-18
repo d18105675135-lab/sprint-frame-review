@@ -378,12 +378,11 @@ function seek(i){
  else{$('still').hidden=true;paint(i);$('film').getContext('2d').clearRect(0,0,1920,1080)}
  if(!ready)return;
  // 读时间表内各样本的中间时刻，避开剪辑边界的舍入误差。
- const t=targetTime(i);
+ const t=legacy?Math.max(0,((D.pts[i]+(D.pts[i+1]??16800))/2-D.pts[1])/2400):(D.pts[i]+(D.pts[i+1]??16800))/4800;
  const done=()=>{if(my!==version||v.seeking)return;pending=false;$('still').hidden=!(chromium&&i===0);paint(i)};
  if(Math.abs(v.currentTime-t)<.00008&&!v.seeking){done();return}
  v.addEventListener('seeked',done,{once:true});v.currentTime=t;
 }
-function targetTime(i){return legacy?Math.max(0,((D.pts[i]+(D.pts[i+1]??16800))/2-D.pts[1])/2400):(D.pts[i]+(D.pts[i+1]??16800))/4800}
 function byTime(t){let a=0,b=840,u=Math.round(t*2400)+(legacy?D.pts[1]:0);while(b-a>1){let m=(a+b)>>1;if(D.pts[m]<=u)a=m;else b=m}return a}
 function playLoop(){
  if(v.paused)return;
@@ -397,7 +396,6 @@ async function toggle(){
  version++;pending=false;$('still').hidden=true;v.playbackRate=Number($('speed').value);
  try{await v.play();$('play').textContent='暂停';playLoop()}catch(e){if(e.name!=='AbortError')setError('无法播放原片，请用 Safari 打开并选择 source.MOV。')}
 }
-v.addEventListener('progress',()=>{if(!ready||v.seeking)return;const want=targetTime(current);if(Math.abs(v.currentTime-want)>.05)v.currentTime=want});
 v.onended=()=>{pause();paint(839)};
 v.onloadedmetadata=()=>{
  const is4K=v.videoWidth===3840&&v.videoHeight===2160,isProxy=v.videoWidth===1920&&v.videoHeight===1080;
@@ -425,7 +423,7 @@ function tab(rep){pause();$('viewer').hidden=rep;$('report').hidden=$('tools').h
 $('viewtab').onclick=()=>tab(false);$('reptab').onclick=()=>tab(true);
 async function shot(canvas,n){const im=new Image;im.src=photos[n];await im.decode();canvas.getContext('2d').drawImage(im,0,0,1920,1080);overlay(canvas,n,true)}
 const reportReady=initReport(D,shot,n=>{tab(false);seek(n)});$('print').onclick=async()=>{await reportReady;window.print()};
-seek(391);v.src=(window.__APP_CONFIG__&&window.__APP_CONFIG__.videoUrl)||D.source;
+seek(391);const vsrc=(window.__APP_CONFIG__&&window.__APP_CONFIG__.videoUrl)||D.source;if(vsrc===D.source||/^(blob:|data:)/.test(vsrc)){v.src=vsrc}else{fetch(vsrc).then(r=>{if(!r.ok)throw new Error(r.status);return r.blob()}).then(b=>{v.src=URL.createObjectURL(b)}).catch(()=>{v.src=vsrc})}
 
 </script>
 <script src="./cloud.js"></script>
